@@ -266,6 +266,7 @@ def admin_thesis_action(
 
     if payload.action == "reject_hold":
         thesis.status = "rejected"
+        thesis.is_published = False
         db.commit()
         return MessageResponse(message="Thesis rejected/held by admin")
 
