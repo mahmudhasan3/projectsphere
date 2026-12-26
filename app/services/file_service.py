@@ -1,6 +1,8 @@
+import io
 import os
 import uuid
 
+import cloudinary.uploader
 from fastapi import HTTPException, UploadFile
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -21,22 +23,21 @@ ALLOWED_EXTENSIONS = {
 MAX_FILE_SIZE_BYTES = settings.MAX_FILE_SIZE_MB * 1024 * 1024
 
 
-def validate_pdf(file_path: str) -> bool:
+# Validation step: check that the uploaded bytes are a readable PDF
+def validate_pdf(contents: bytes) -> bool:
     try:
-        reader = PdfReader(file_path)
+        reader = PdfReader(io.BytesIO(contents))
         return len(reader.pages) > 0
     except PdfReadError:
         return False
 
 
 def save_upload_file(file: UploadFile, subfolder: str) -> str:
-    """Validates and saves an uploaded file. Returns the relative file path."""
+    """Validates and uploads a file to Cloudinary. Returns the https URL."""
 
     ext = os.path.splitext(file.filename or "")[1].lower()
     if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400, detail="Only PDF, PPTX, JPG, or PNG files are allowed"
-        )
+        raise HTTPException(status_code=400, detail="This file type is not allowed")
 
     contents = file.file.read()
     if len(contents) > MAX_FILE_SIZE_BYTES:
@@ -45,17 +46,18 @@ def save_upload_file(file: UploadFile, subfolder: str) -> str:
             detail=f"File too large (max {settings.MAX_FILE_SIZE_MB}MB)",
         )
 
-    folder = os.path.join(settings.UPLOAD_DIR, subfolder)
-    os.makedirs(folder, exist_ok=True)
-
-    filename = f"{uuid.uuid4().hex}{ext}"
-    full_path = os.path.join(folder, filename)
-
-    with open(full_path, "wb") as f:
-        f.write(contents)
-
-    if ext == ".pdf" and not validate_pdf(full_path):
-        os.remove(full_path)
+    if ext == ".pdf" and not validate_pdf(contents):
         raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF")
 
-    return full_path
+    # Storage step: upload to Cloudinary so the file survives server restarts
+    filename = f"{uuid.uuid4().hex}{ext}"
+    try:
+        result = cloudinary.uploader.upload(
+            contents,
+            resource_type="raw",
+            public_id=f"{settings.UPLOAD_DIR}/{subfolder}/{filename}",
+        )
+    except Exception:
+        raise HTTPException(status_code=502, detail="File upload failed, try again")
+
+    return result["secure_url"]
