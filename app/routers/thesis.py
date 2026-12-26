@@ -244,6 +244,15 @@ def review_thesis(
         raise HTTPException(status_code=400, detail="Invalid action")
 
 
+# Admin review step: list all submissions so the admin can give final approval
+@router.get("/admin/theses", response_model=list[ThesisInfo])
+def list_all_theses(
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return db.query(Thesis).order_by(Thesis.id.desc()).all()
+
+
 @router.post("/admin/theses/{thesis_id}/action", response_model=MessageResponse)
 def admin_thesis_action(
     thesis_id: int,
